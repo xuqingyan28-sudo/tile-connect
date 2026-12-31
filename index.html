@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>萌宠连连看</title><style>body{background:linear-gradient(180deg,#134e5e,#71b280)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;user-select:none;-webkit-user-select:none;touch-action:none}
+#hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-around;padding:14px 8px;color:#fff;font-weight:700;font-size:17px;z-index:5;text-shadow:0 2px 8px rgba(0,0,0,.45)}
+canvas{display:block;width:100vw;height:100dvh}
+#tip{position:fixed;bottom:18px;left:0;right:0;text-align:center;color:#fff;font-size:15px;opacity:.92;z-index:5;text-shadow:0 2px 8px rgba(0,0,0,.5);pointer-events:none;padding:0 16px}
+.hidden{display:none!important}
+#over{position:fixed;inset:0;background:rgba(10,12,35,.55);display:flex;align-items:center;justify-content:center;z-index:10}
+.card{background:#fff;border-radius:24px;padding:32px 28px;text-align:center;width:min(84vw,340px);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.big{font-size:30px;font-weight:800;margin-bottom:12px;color:#23264d}
+.card p{font-size:17px;color:#444;margin:8px 0;line-height:1.6}
+.card button{margin-top:18px;background:linear-gradient(135deg,#ff7a59,#ffb347);color:#fff;border:0;border-radius:999px;padding:14px 38px;font-size:18px;font-weight:700;cursor:pointer}
+.card button:active{transform:scale(.96)}
+</style></head>
+<body><div id="hud"><div>🐾 <span id="score">0</span></div><div>⏱ <span id="time">120</span></div><div>关卡 <span id="level">1</span></div></div>
+<canvas id="game"></canvas>
+<div id="tip">👆 点两个相同图案，连线不超过两个拐弯即可消除 · 点右下「洗牌」可重排</div>
+<div id="over" class="hidden"><div class="card"><div class="big" id="overTitle">🐾 结算</div><p id="result"></p><p id="best"></p><button id="again">再来一局</button></div></div>
+<script>
+const c=document.getElementById('game'),x=c.getContext('2d');
+let W,H,DPR;function resize(){DPR=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*DPR;c.height=H*DPR;x.setTransform(DPR,0,0,DPR,0,0)}addEventListener('resize',resize);resize();
+const $=id=>document.getElementById(id);
+const COLS=6,ROWS=8,ICONS=['🐱','🐶','🐰','🐼','🦊','🐸','🐷','🦁','🐵','🐧','🦉','🐢'];
+let grid,sel,score,level,timeLeft,playing,frame,lastSec,pathLine,pathT,shuffles,cleared;
+function layout(){const gw=Math.min(W-24,430);const cell=gw/COLS;const gh=cell*ROWS;const ox=(W-gw)/2;const oy=Math.max(64,(H-gh)/2-10);return{gw,cell,gh,ox,oy}}
+function makeGrid(){const kinds=Math.min(8+level,12);let arr=[];
+ for(let i=0;i<COLS*ROWS/2;i++)arr.push(ICONS[i%kinds],ICONS[i%kinds]);
+ for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}
+ grid=[];for(let r=0;r<ROWS;r++)grid.push(arr.slice(r*COLS,(r+1)*COLS))}
+function reset(){score=0;level=1;timeLeft=120;playing=true;frame=0;sel=null;pathLine=null;shuffles=3;cleared=0;lastSec=Date.now();makeGrid();$('over').classList.add('hidden');upd()}
+function upd(){$('score').textContent=score;$('time').textContent=timeLeft;$('level').textContent=level}
+function gameOver(win){playing=false;const best=Math.max(+(localStorage.getItem('tileconnect_best')||0),score);localStorage.setItem('tileconnect_best',best);
+ $('overTitle').textContent=win?'🎉 通关啦':'⏰ 时间到';
+ $('result').textContent='🐾 得分 '+score+' · 消除 '+cleared+' 对 · 到达第 '+level+' 关';
+ $('best').textContent='🏆 历史最佳 '+best+' 分';$('over').classList.remove('hidden')}
+$('again').addEventListener('click',reset);
+// BFS with <=2 turns on padded grid
+function findPath(a,b){const R=ROWS+2,C=COLS+2;
+ const pass=(r,cc)=>{if(r===b.r+1&&cc===b.c+1)return true;if(r<=0||cc<=0||r>R-1||cc>C-1)return r>=0&&cc>=0&&r<R&&cc<C;return !grid[r-1][cc-1]};
+ const dirs=[[-1,0],[1,0],[0,-1],[0,1]];
+ const seen={};const q=[{r:a.r+1,c:a.c+1,dir:-1,turns:0,path:[{r:a.r,c:a.c}]}];
+ seen[(a.r+1)+','+(a.c+1)+',-1']=0;
+ while(q.length){const cur=q.shift();
+  if(cur.r===b.r+1&&cur.c===b.c+1)return cur.path;
+  for(let d=0;d<4;d++){const nr=cur.r+dirs[d][0],nc=cur.c+dirs[d][1];
+   if(nr<0||nc<0||nr>=R||nc>=C)continue;
+   const turns=cur.dir===-1||cur.dir===d?cur.turns:cur.turns+1;
+   if(turns>2)continue;
+   const isTarget=nr===b.r+1&&nc===b.c+1;
+   if(!isTarget&&nr>0&&nc>0&&nr<R-1&&nc<C-1&&grid[nr-1][nc-1])continue;
+   const key=nr+','+nc+','+d;
+   if(seen[key]!==undefined&&seen[key]<=turns)continue;
+   seen[key]=turns;
+   q.push({r:nr,c:nc,dir:d,turns,path:cur.path.concat([{r:nr-1,c:nc-1}])})}}
+ return null}
+function remaining(){let n=0;for(const row of grid)for(const v of row)if(v)n++;return n}
+function shuffleGrid(){let vals=[];for(const row of grid)for(const v of row)if(v)vals.push(v);
+ for(let i=vals.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[vals[i],vals[j]]=[vals[j],vals[i]]}
+ let k=0;for(let r=0;r<ROWS;r++)for(let cc=0;cc<COLS;cc++)if(grid[r][cc])grid[r][cc]=vals[k++];sel=null}
+c.addEventListener('pointerdown',e=>{if(!playing)return;const L=layout();
+ // shuffle button bottom-right
+ if(e.clientX>W-120&&e.clientY>H-96){if(shuffles>0){shuffles--;shuffleGrid()}return}
+ const cc=Math.floor((e.clientX-L.ox)/L.cell),r=Math.floor((e.clientY-L.oy)/L.cell);
+ if(r<0||r>=ROWS||cc<0||cc>=COLS||!grid[r][cc])return;
+ if(!sel){sel={r,c:cc};return}
+ if(sel.r===r&&sel.c===cc){sel=null;return}
+ if(grid[sel.r][sel.c]===grid[r][cc]){const p=findPath(sel,{r,c:cc});
+  if(p){pathLine=p;pathT=16;grid[sel.r][sel.c]=null;grid[r][cc]=null;sel=null;cleared++;score+=20+level*2;timeLeft+=2;
+   if(remaining()===0){level++;timeLeft+=45;shuffles++;makeGrid()}
+   upd();return}}
+ sel={r,c:cc}});
+function step(){frame++;
+ if(playing&&Date.now()-lastSec>=1000){lastSec=Date.now();timeLeft--;upd();if(timeLeft<=0)gameOver(false)}
+ draw();requestAnimationFrame(step)}
+function draw(){x.clearRect(0,0,W,H);const L=layout();
+ x.fillStyle='rgba(255,255,255,.14)';x.beginPath();x.roundRect(L.ox-8,L.oy-8,L.gw+16,L.gh+16,20);x.fill();
+ for(let r=0;r<ROWS;r++)for(let cc=0;cc<COLS;cc++){const v=grid[r][cc];if(!v)continue;
+  const px=L.ox+cc*L.cell,py=L.oy+r*L.cell;
+  const isSel=sel&&sel.r===r&&sel.c===cc;
+  x.fillStyle=isSel?'#ffd93d':'rgba(255,255,255,.92)';
+  x.beginPath();x.roundRect(px+3,py+3,L.cell-6,L.cell-6,12);x.fill();
+  x.font=(L.cell*0.58)+'px serif';x.textAlign='center';x.fillText(v,px+L.cell/2,py+L.cell*0.72)}
+ x.textAlign='left';
+ if(pathLine&&pathT>0){pathT--;x.strokeStyle='#ffd93d';x.lineWidth=5;x.lineCap='round';x.lineJoin='round';x.beginPath();
+  pathLine.forEach((p,i)=>{const px=L.ox+(p.c+0.5)*L.cell,py=L.oy+(p.r+0.5)*L.cell;i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();
+  if(pathT===0)pathLine=null}
+ // shuffle button
+ x.fillStyle='rgba(255,255,255,.92)';x.beginPath();x.roundRect(W-112,H-88,96,44,22);x.fill();
+ x.fillStyle='#134e5e';x.font='bold 17px sans-serif';x.textAlign='center';x.fillText('🔀 洗牌 '+shuffles,W-64,H-60);x.textAlign='left'}
+reset();requestAnimationFrame(step);
+</script></body></html>
